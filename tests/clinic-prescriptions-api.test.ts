@@ -3,10 +3,13 @@ import { test } from 'node:test';
 import express from 'express';
 import { analysisEndpoint } from '../analysisApi.ts';
 import { HERBAL_FOLLOWUP_SITUATION } from '../src/herbalFollowup.ts';
-import { CLINIC_PRESCRIPTIONS } from '../src/clinicPrescriptions.ts';
+import { CLINIC_PRESCRIPTIONS, buildClinicPrescriptionContext } from '../src/clinicPrescriptions.ts';
 import { publicReviewContext } from '../src/publicReview.ts';
 
 // Synthetic requests and stubbed AI responses exercise the real request and output boundaries.
+const establishedFormulaNames = [
+  '육군자탕', '향소산', '반하후박탕', '복령음', '이진탕', '평위산', '청심연자음', '청서익기탕', '소요산',
+];
 const effect = '소화 기능을 도와 불편을 덜어 줍니다.';
 const cleanResult = { strategy: '복용 경과를 확인합니다.', responseDraft: effect, staffTip: '불편의 변화를 확인해 주세요.' };
 const source = {
@@ -54,17 +57,19 @@ async function harness() {
   };
 }
 
-test('ordinary and fixed generation receive exact approved alias compositions and review keeps the entered names', async () => {
+test('ordinary and fixed generation receive ingredient-only alias context and review keeps the entered names', async () => {
   const app = await harness();
   try {
     for (const fixed of [false, true]) {
       for (const formula of CLINIC_PRESCRIPTIONS) {
         const response = await app.post(formula.name, fixed);
         assert.equal(response.status, 200);
-        assert.ok(app.state.instruction.includes(`${formula.name} = ${formula.components.join(' + ')}`));
+        assert.ok(app.state.instruction.includes(buildClinicPrescriptionContext([formula.name])));
         const other = CLINIC_PRESCRIPTIONS.find(candidate => candidate.name !== formula.name)!;
-        assert.ok(!app.state.instruction.includes(`${other.name} =`));
-        assert.ok(app.state.instruction.includes('중복 약재의 용량을 더하지 않고'));
+        assert.ok(!app.state.instruction.includes(`${other.name} 약재:`));
+        const reference = buildClinicPrescriptionContext([formula.name]);
+        assert.ok(!/\d+(?:\.\d+)?\s*(?:mg|g|그램|밀리그램|미)/u.test(reference));
+        assert.ok(!app.state.instruction.includes('가장 많은 양 하나'));
         assert.equal(app.state.reviewedName, formula.name);
         assert.ok(app.state.reviewedReferences.includes(formula.name));
         assert.equal(app.state.reviewMode, fixed ? 'fixed' : 'free');
@@ -74,7 +79,7 @@ test('ordinary and fixed generation receive exact approved alias compositions an
           assert.ok(app.state.prompt.includes(JSON.stringify({ prescriptionName: formula.name })));
         }
         const body = JSON.stringify(await response.json());
-        for (const name of [formula.name, ...formula.components]) assert.ok(!body.includes(name));
+        for (const name of [formula.name, ...establishedFormulaNames]) assert.ok(!body.includes(name));
       }
     }
   } finally { await app.close(); }
@@ -88,9 +93,7 @@ test('combined aliases retain two review identities and ordinary formulas are no
       assert.equal((await app.post(entered, fixed)).status, 200);
       assert.equal(app.state.reviewedName, entered);
       assert.deepEqual(app.state.reviewedReferences, ['오리속편환', '오리원기탕', '맥문동탕']);
-      for (const formula of CLINIC_PRESCRIPTIONS) {
-        assert.ok(app.state.instruction.includes(`${formula.name} = ${formula.components.join(' + ')}`));
-      }
+      assert.ok(app.state.instruction.includes(buildClinicPrescriptionContext(CLINIC_PRESCRIPTIONS.map(formula => formula.name))));
       if (fixed) assert.deepEqual(JSON.parse(app.state.prompt).formulaNames, ['오리속편환', '오리원기탕', '맥문동탕']);
     }
     assert.equal((await app.post('청심연자음')).status, 200);
@@ -122,10 +125,10 @@ test('public review text cannot activate the private formula-composition context
   } finally { await app.close(); }
 });
 
-test('the final API boundary rejects aliases and every component name in any returned section', async () => {
+test('the final API boundary rejects aliases and established formula names in any returned section', async () => {
   const app = await harness();
   try {
-    const allNames = [...new Set(CLINIC_PRESCRIPTIONS.flatMap(formula => [formula.name, ...formula.components]))];
+    const allNames = [...CLINIC_PRESCRIPTIONS.map(formula => formula.name), ...establishedFormulaNames];
     for (const leak of allNames) {
       app.state.leak = leak;
       for (const field of ['strategy', 'responseDraft', 'staffTip'] as const) {
@@ -140,3 +143,4 @@ test('the final API boundary rejects aliases and every component name in any ret
     }
   } finally { await app.close(); }
 });
+

@@ -4,11 +4,27 @@ import { CLINIC_PRESCRIPTIONS, buildClinicPrescriptionContext, getClinicPrescrip
 import { findDisclosedPrescription, getEffectPrescriptionNames, getReferencedPrescriptions, inspectSymptomField, isKnownPrescriptionName } from '../src/prescriptionFields.ts';
 import { effectReviewFor, IncompleteEffectReview } from '../prescriptionEffectReview.ts';
 
-test('clinic aliases resolve to the exact approved constituent formulas', () => {
-  assert.deepEqual(getClinicPrescription('오리속편환')?.components,
-    ['육군자탕', '향소산', '반하후박탕', '복령음', '이진탕', '평위산', '청심연자음']);
-  assert.deepEqual(getClinicPrescription('오리원기탕')?.components,
-    ['청서익기탕', '청심연자음', '소요산']);
+// These names remain private independently of the clinic's current ingredient reference.
+const establishedFormulaNames = [
+  '육군자탕', '향소산', '반하후박탕', '복령음', '이진탕', '평위산', '청심연자음', '청서익기탕', '소요산',
+];
+
+test('clinic aliases use only the current sheet ingredient names without quantities', () => {
+  const sokpyeon = getClinicPrescription('오리속편환');
+  const wongi = getClinicPrescription('오리원기탕');
+  assert.deepEqual(sokpyeon?.herbs,
+    ['대조', '생강', '감초', '인삼', '반하', '창출', '복령', '진피', '후박', '소엽', '향부자', '지실', '맥문동', '연자육', '황금', '차전자', '황기', '지골피', '갱미']);
+  assert.deepEqual(wongi?.herbs,
+    ['대조', '생강', '감초', '맥문동', '복령', '연자육', '황금', '차전자', '인삼', '황기', '지골피', '시호', '작약', '당귀', '창출', '박하', '진피']);
+  assert.equal(sokpyeon?.herbs.length, 19);
+  assert.equal(wongi?.herbs.length, 17);
+  assert.ok(sokpyeon?.herbs.some(herb => herb === '갱미'));
+  assert.ok(wongi?.herbs.some(herb => herb === '대조'));
+  assert.ok(!wongi?.herbs.some(herb => ['황백', '오미자'].includes(herb)));
+  for (const formula of CLINIC_PRESCRIPTIONS) {
+    assert.equal(new Set(formula.herbs).size, formula.herbs.length);
+    assert.ok(formula.herbs.every(herb => typeof herb === 'string' && !/\d/u.test(herb)));
+  }
   assert.equal(getClinicPrescription('오리 속편환'), getClinicPrescription('오리속편환'));
   assert.equal(getClinicPrescription('오리원기탕가미'), undefined);
   assert.equal(getClinicPrescription('오리미등록탕'), undefined);
@@ -25,23 +41,26 @@ test('aliases work in the prescription field, combinations and message reference
   assert.equal(isKnownPrescriptionName('오리미등록탕'), false);
 });
 
-test('internal context includes only requested approved aliases and the non-additive dose rule', () => {
+test('internal context includes only requested ingredients without doses or reconstructed base formulas', () => {
   const context = buildClinicPrescriptionContext(['오리속편환', '오리 속편환', '미등록처방']);
-  assert.ok(context.includes('오리속편환 = 육군자탕 + 향소산 + 반하후박탕 + 복령음 + 이진탕 + 평위산 + 청심연자음'));
-  assert.equal(context.split('오리속편환 =').length, 2);
-  assert.ok(!context.includes('오리원기탕 ='));
-  assert.ok(context.includes('중복 약재의 용량을 더하지 않고'));
-  assert.ok(context.includes('가장 많은 양 하나'));
-  assert.ok(context.includes('용량은 이 자료에 없으므로'));
-  assert.ok(!/\d+\s*g/u.test(context));
+  assert.ok(context.includes('오리속편환 약재: 대조, 생강, 감초, 인삼, 반하, 창출, 복령, 진피, 후박, 소엽, 향부자, 지실, 맥문동, 연자육, 황금, 차전자, 황기, 지골피, 갱미'));
+  assert.equal(context.split('오리속편환 약재:').length, 2);
+  assert.ok(!context.includes('오리원기탕 약재:'));
+  assert.ok(!context.includes('가장 많은 양 하나'));
+  assert.ok(!context.includes('중복 약재의 용량을 더하지 않고'));
+  for (const name of establishedFormulaNames) assert.ok(!context.includes(name));
+  assert.ok(!/\d+(?:\.\d+)?\s*(?:mg|g|그램|밀리그램|미)/u.test(context));
   assert.equal(buildClinicPrescriptionContext(['미등록처방']), '');
 });
 
-test('review receives the same approved combination and preserves separate aliases when both are used', () => {
+test('review receives the same ingredient-only context and preserves separate aliases when both are used', () => {
   const review = effectReviewFor('이번 처방의 작용을 안내해 주세요.', '', '오리속편환+오리원기탕');
   assert.deepEqual(review.names, ['오리속편환', '오리원기탕']);
-  assert.ok(review.instruction.includes('오리속편환 = 육군자탕 + 향소산 + 반하후박탕 + 복령음 + 이진탕 + 평위산 + 청심연자음'));
-  assert.ok(review.instruction.includes('오리원기탕 = 청서익기탕 + 청심연자음 + 소요산'));
+  const context = buildClinicPrescriptionContext(review.names);
+  assert.ok(review.instruction.includes(context));
+  assert.ok(context.includes('오리속편환 약재:'));
+  assert.ok(context.includes('오리원기탕 약재:'));
+  assert.ok(!/\d+(?:\.\d+)?\s*(?:mg|g|그램|밀리그램|미)/u.test(context));
 });
 
 test('approved aliases can have verified explanations without verbatim employee action input', () => {
@@ -68,11 +87,12 @@ test('unregistered custom prescriptions still require grounded action evidence',
   assert.ok(!review.instruction.includes('[원장 승인 원내 처방 구성'));
 });
 
-test('aliases and every constituent name remain private and are not accepted as symptoms', () => {
+test('aliases and established formula names remain private and are not accepted as symptoms', () => {
+  for (const name of establishedFormulaNames) {
+    assert.ok(findDisclosedPrescription(`이번 약은 ${name}입니다.`));
+  }
   for (const formula of CLINIC_PRESCRIPTIONS) {
-    for (const name of [formula.name, ...formula.components]) {
-      assert.ok(findDisclosedPrescription(`이번 약은 ${name}입니다.`));
-    }
+    assert.ok(findDisclosedPrescription(`이번 약은 ${formula.name}입니다.`));
     const inspected = inspectSymptomField(`피로, ${formula.name}`);
     assert.equal(inspected.symptoms, '피로');
     assert.deepEqual(inspected.prescriptions, [formula.name]);
@@ -80,3 +100,4 @@ test('aliases and every constituent name remain private and are not accepted as 
     assert.ok(findDisclosedPrescription(formula.name.split('').join(' ')));
   }
 });
+
