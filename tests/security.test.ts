@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import { verifyAppUser, authenticatedApi, ACCESS_POLICY } from '../serverSecurity.ts';
+import { verifyAppUser, authenticatedApi } from '../serverSecurity.ts';
 
 const token = 'synthetic-firebase-token-for-local-tests';
 const account = { localId: 'user-one', email: 'member@example.test', emailVerified: true };
@@ -19,9 +19,9 @@ test('rejects missing, invalid, disabled and unverified identities before access
 
 test('enforces account revocation time after the provider has authenticated the token', async () => {
   const issue = (claims: object) => 'synthetic.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.validated-by-test';
-  const verify = (jwt: string, validSince: unknown) => verifyAppUser(jwt, async () => reply({
-    users: [{ ...account, validSince }]
-  }));
+  const verify = (jwt: string, validSince: unknown) => verifyAppUser(jwt, async url => String(url).includes('accounts:lookup')
+    ? reply({ users: [{ ...account, validSince }] })
+    : reply([{ document: { fields: { email: { stringValue: account.email } } } }]));
   await assert.rejects(verify(issue({ auth_time: 99, iat: 120 }), '100'), /AUTH_REQUIRED/);
   for (const t of [100, 101]) assert.equal((await verify(issue({ auth_time: t }), '100')).uid, account.localId);
   for (const claims of [{}, { auth_time: '105' }, { auth_time: -1 }, { auth_time: 101.5 }]) {
@@ -33,7 +33,7 @@ test('enforces account revocation time after the provider has authenticated the 
   await assert.rejects(verify(token, '100'), /AUTH_REQUIRED/);
 });
 
-test('owner and existing approved/signed-in users retain access', async () => {
+test('owner bypasses approval and existing auto-ID approved users retain access', async () => {
   const owner = await verifyAppUser(token, async () => reply({ users: [{ ...account, email: 'kanata840@gmail.com' }] }));
   assert.equal(owner.uid, 'user-one');
   const requests: string[] = [];
@@ -42,18 +42,45 @@ test('owner and existing approved/signed-in users retain access', async () => {
     assert.equal(options?.redirect, 'error');
     if (String(url).includes('accounts:lookup')) return reply({ users: [account] });
     assert.equal((options!.headers as Record<string, string>).Authorization, `Bearer ${token}`);
-    if (String(url).includes('/users/')) return reply({}, 404);
+    const query = JSON.parse(options!.body as string).structuredQuery;
+    assert.deepEqual(query.from, [{ collectionId: 'approved_users' }]);
+    assert.equal(query.where.fieldFilter.value.stringValue, account.email);
     return reply([{ document: { fields: { email: { stringValue: account.email }, role: { stringValue: 'user' } } } }]);
   });
   assert.equal(user.uid, 'user-one');
-  assert.equal(requests.length, ACCESS_POLICY === 'signed-in' ? 1 : ACCESS_POLICY === 'users' ? 3 : 2);
+  assert.equal(requests.length, 2);
 });
 
 test('unapproved accounts fail closed and identity outages do not grant access', async () => {
   await assert.rejects(verifyAppUser(token, async () => reply({}, 503)), /AUTH_UNAVAILABLE/);
-  if (ACCESS_POLICY !== 'signed-in') {
-    await assert.rejects(verifyAppUser(token, async url => String(url).includes('accounts:lookup') ? reply({ users: [account] }) : String(url).includes('/users/') ? reply({}, 404) : reply([])), /APPROVAL_REQUIRED/);
+  for (const approvals of [[], [{ document: { fields: { email: { stringValue: 'someone-else@example.test' } } } }]]) {
+    await assert.rejects(verifyAppUser(token, async url => String(url).includes('accounts:lookup') ? reply({ users: [account] }) : reply(approvals)), /APPROVAL_REQUIRED/);
   }
+  await assert.rejects(verifyAppUser(token, async url => String(url).includes('accounts:lookup') ? reply({ users: [account] }) : reply({}, 503)), /AUTH_UNAVAILABLE/);
+});
+
+test('approval removal blocks the next paid request without requiring sign-out', async () => {
+  let approved = true;
+  let paidCalls = 0;
+  let approvalLookups = 0;
+  const app = express();
+  app.use('/api', authenticatedApi(value => verifyAppUser(value, async url => {
+    if (String(url).includes('accounts:lookup')) return reply({ users: [account] });
+    approvalLookups++;
+    return reply(approved ? [{ document: { fields: { email: { stringValue: account.email } } } }] : []);
+  })));
+  app.post('/api/generate', (_req, res) => { paidCalls++; res.json({ ok: true }); });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise<void>(resolve => server.once('listening', resolve));
+  const url = `http://127.0.0.1:${(server.address() as any).port}/api/generate`;
+  const call = () => fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+  try {
+    assert.equal((await call()).status, 200);
+    approved = false;
+    assert.equal((await call()).status, 403);
+    assert.equal(paidCalls, 1);
+    assert.equal(approvalLookups, 2);
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
 });
 
 test('real HTTP middleware blocks unauthenticated calls before body parsing and preserves authorized JSON', async () => {

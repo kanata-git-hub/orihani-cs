@@ -4,7 +4,7 @@ import { isDirectorEmail } from './src/directorAccount.ts';
 // Public Firebase app configuration. Server credentials never enter the browser.
 const WEB_KEY = 'AIzaSyCtEbU2W0VZdxN45JVOdYtaxwe5tSg2bjY';
 const DATABASE = 'ai-studio-7bf2b2a2-03d9-4fe9-bb34-21c43142e544';
-export const ACCESS_POLICY = 'signed-in' as string;
+export const ACCESS_POLICY = 'approved_users';
 const OWNER = 'kanata840@gmail.com';
 export type AppUser = { uid: string; email: string };
 
@@ -31,20 +31,12 @@ export async function verifyAppUser(token: unknown, request: typeof fetch = fetc
         !Number.isSafeInteger(authTime) || authTime < Number(since)) throw Error('AUTH_REQUIRED');
   }
   const user = { uid: account.localId, email: account.email };
-  if (account.email === OWNER || ACCESS_POLICY === 'signed-in') return user;
+  if (account.email === OWNER) return user;
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
   const base = `https://firestore.googleapis.com/v1/projects/gen-lang-client-0165298283/databases/${DATABASE}/documents`;
-  if (ACCESS_POLICY === 'users') {
-    // Keep support for both email document IDs and the older auto-ID records.
-    const direct = await request(`${base}/users/${encodeURIComponent(account.email.toLowerCase().trim())}`, {
-      headers, signal: AbortSignal.timeout(8000), redirect: 'error',
-    });
-    if (direct.ok) {
-      const role = (await direct.json()).fields?.role?.stringValue;
-      if (role === 'admin' || role === 'user') return user;
-    } else if (![403, 404].includes(direct.status)) throw Error('AUTH_UNAVAILABLE');
-  }
-  const collectionId = ACCESS_POLICY === 'users' ? 'users' : 'approved_users';
+  // Check the current approval on every request so deleting it revokes API access.
+  // Query by email to preserve existing auto-ID approval records.
+  const collectionId = ACCESS_POLICY;
   const response = await request(`${base}:runQuery`, {
     method: 'POST', headers,
     body: JSON.stringify({ structuredQuery: { from: [{ collectionId }],
@@ -53,13 +45,12 @@ export async function verifyAppUser(token: unknown, request: typeof fetch = fetc
   });
   if (!response.ok) throw Error(response.status === 403 ? 'APPROVAL_REQUIRED' : 'AUTH_UNAVAILABLE');
   const rows = await response.json();
-  const approved = Array.isArray(rows) && rows.some(row => row.document?.fields?.email?.stringValue === account.email &&
-    (ACCESS_POLICY !== 'users' || ['admin', 'user'].includes(row.document?.fields?.role?.stringValue)));
+  const approved = Array.isArray(rows) && rows.some(row => row.document?.fields?.email?.stringValue === account.email);
   if (!approved) throw Error('APPROVAL_REQUIRED');
   return user;
 }
 
-// Checked before large JSON bodies or any paid model call. Preserve each app's existing access policy.
+// Verify identity and current approval before parsing bodies or making paid model calls.
 export function authenticatedApi(verify = verifyAppUser): RequestHandler {
   const buckets = new Map<string, { start: number; count: number; active: number }>();
   let verifying = 0;
