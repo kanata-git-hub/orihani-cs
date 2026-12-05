@@ -1,4 +1,6 @@
 import { analysisEndpoint } from './analysisApi.ts';
+import { REVIEW_MODEL } from './reviewPatientMessage.ts';
+import { runCarbonPreflight } from './scripts/carbon-preflight.ts';
 import express from 'express';
 import cors from 'cors';
 import path from 'path';
@@ -12,10 +14,20 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
 async function startServer() {
+  let carbonPreflightPassed = false;
+  if (process.env.K_SERVICE && process.env.K_REVISION) {
+    await runCarbonPreflight();
+    carbonPreflightPassed = true;
+  }
   const app = express();
   const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
   app.use(cors());
+  app.use((_req, res, next) => {
+    res.set('X-Ori-Review-Model', REVIEW_MODEL);
+    if (carbonPreflightPassed) res.set('X-Ori-Carbon-Preflight', 'passed');
+    next();
+  });
 
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -71,4 +83,7 @@ async function startServer() {
   });
 }
 
-startServer().catch(console.error);
+startServer().catch(() => {
+  console.error('Server startup failed');
+  process.exit(1);
+});
