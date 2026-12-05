@@ -8,13 +8,13 @@ interface ProtectedRouteProps {
 }
 
 export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, requireAdmin = false }) => {
-  const { user, isAdmin, loading } = useAuth();
+  const { user, isAdmin, isApproved, loading } = useAuth();
 
   if (loading) {
-    return <div className="min-h-screen flex items-center justify-center">Loading...</div>;
+    return <div className="min-h-screen flex items-center justify-center">사용 권한을 확인하고 있습니다.</div>;
   }
 
-  if (!user) {
+  if (!user || !isApproved) {
     return <Navigate to="/" replace />;
   }
 
