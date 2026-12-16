@@ -4,7 +4,7 @@ import express from 'express';
 import cors from 'cors';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import dotenv from 'dotenv';
 dotenv.config();
 
@@ -32,7 +32,7 @@ async function startServer() {
           contents: prompt,
           config: {
             systemInstruction,
-            temperature: 0.7,
+            thinkingConfig: { thinkingLevel: modelId === 'gemini-4-neon' ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW },
             maxOutputTokens: 8192,
           },
         });
@@ -50,9 +50,9 @@ async function startServer() {
 
   app.use('/api/generate-analysis', analysisEndpoint(async (systemInstruction, prompt) => {
     try {
-      return await generateWithRetry('gemini-3.6-flash', systemInstruction, prompt);
+      return await generateWithRetry('gemini-4-hydrogen', systemInstruction, prompt);
     } catch {
-      return await generateWithRetry('gemini-3.1-pro-preview', systemInstruction, prompt);
+      return await generateWithRetry('gemini-4-neon', systemInstruction, prompt);
     }
   }));
 
