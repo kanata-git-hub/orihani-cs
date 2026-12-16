@@ -1,4 +1,3 @@
-import { syntheticBoot } from './oriSynthetic.mjs';
 import { analysisEndpoint } from './analysisApi.ts';
 import { REVIEW_MODEL } from './reviewPatientMessage.ts';
 import express from 'express';
@@ -15,7 +14,6 @@ const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
 async function startServer() {
   const app = express();
-  await syntheticBoot(app);
   const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
   app.use(cors());
