@@ -1,3 +1,4 @@
+import { productSettingsEndpoint } from './productSettings.ts';
 import { analysisEndpoint } from './analysisApi.ts';
 import { REVIEW_MODEL } from './reviewPatientMessage.ts';
 import express from 'express';
@@ -48,6 +49,7 @@ async function startServer() {
     }
   }
 
+  app.use('/api/clinic-product-settings', productSettingsEndpoint());
   app.use('/api/generate-analysis', analysisEndpoint(async (systemInstruction, prompt) => {
     try {
       return await generateWithRetry('gemini-4-hydrogen', systemInstruction, prompt);

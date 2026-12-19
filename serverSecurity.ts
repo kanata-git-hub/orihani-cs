@@ -4,6 +4,7 @@ import { isDirectorEmail } from './src/directorAccount.ts';
 // Public Firebase app configuration. Server credentials never enter the browser.
 const WEB_KEY = 'AIzaSyCtEbU2W0VZdxN45JVOdYtaxwe5tSg2bjY';
 const DATABASE = 'ai-studio-7bf2b2a2-03d9-4fe9-bb34-21c43142e544';
+export const FIRESTORE_DOCUMENTS = `https://firestore.googleapis.com/v1/projects/gen-lang-client-0165298283/databases/${DATABASE}/documents`;
 export const ACCESS_POLICY = 'approved_users';
 const OWNER = 'kanata840@gmail.com';
 export type AppUser = { uid: string; email: string };
@@ -33,7 +34,7 @@ export async function verifyAppUser(token: unknown, request: typeof fetch = fetc
   const user = { uid: account.localId, email: account.email };
   if (account.email === OWNER) return user;
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
-  const base = `https://firestore.googleapis.com/v1/projects/gen-lang-client-0165298283/databases/${DATABASE}/documents`;
+  const base = FIRESTORE_DOCUMENTS;
   // Check the current approval on every request so deleting it revokes API access.
   // Query by email to preserve existing auto-ID approval records.
   const collectionId = ACCESS_POLICY;
@@ -85,6 +86,7 @@ export function authenticatedApi(verify = verifyAppUser): RequestHandler {
     const release = () => { if (!released) { released = true; bucket!.active--; } };
     res.once('finish', release); res.once('close', release);
     res.locals.uid = user.uid;
+    res.locals.isOwner = user.email === OWNER;
     res.locals.isDirectorAccount = isDirectorEmail(user.email);
     next();
   };

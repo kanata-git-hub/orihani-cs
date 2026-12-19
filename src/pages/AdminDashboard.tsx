@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { collection, query, orderBy, onSnapshot, addDoc, serverTimestamp, deleteDoc, doc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { handleFirestoreError, OperationType } from '../lib/firebaseUtils';
+import { ClinicProductSettings } from '../components/ClinicProductSettings';
 
 export function AdminDashboard() {
   const [users, setUsers] = useState<any[]>([]);
@@ -64,6 +65,8 @@ export function AdminDashboard() {
           메인으로 돌아가기
         </Link>
       </div>
+
+      <ClinicProductSettings />
 
       {error && (
         <div className="p-4 bg-red-50 text-red-600 rounded-2xl text-sm font-bold text-center">
