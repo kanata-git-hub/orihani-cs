@@ -80,8 +80,8 @@ test('ordinary and fixed generation receive approved alias context and review ke
         }
         const result = await response.json();
         const [strategy, patient, tip] = result.text.split(/###(?:2|3)###/);
-        const named = formula.name === '오리속편환';
-        const expected = named ? effect.replace('이번 한약은', '오리속편환은') : effect;
+        const named = formula.name === '오리속편탕';
+        const expected = named ? effect.replace('이번 한약은', '오리속편탕은') : effect;
         assert.ok(patient.includes(expected));
         assert.equal(patient.split(formula.name).length, named ? 2 : 1);
         if (fixed) assert.equal(result.effectParagraph, expected);
@@ -95,17 +95,17 @@ test('ordinary and fixed generation receive approved alias context and review ke
 test('combined aliases retain two review identities and ordinary formulas are not expanded into private aliases', async () => {
   const app = await harness();
   try {
-    const entered = '오리 속편환 + 오리원기탕 + 맥문동탕';
+    const entered = '오리 속편탕 + 오리원기탕 + 맥문동탕';
     for (const fixed of [false, true]) {
       const response = await app.post(entered, fixed);
       assert.equal(response.status, 200);
       const { text } = await response.json();
-      assert.match(text, /오리속편환은 소화를 도와/);
+      assert.match(text, /오리속편탕은 소화를 도와/);
       assert.doesNotMatch(text, /오리원기탕|맥문동탕/);
       assert.equal(app.state.reviewedName, entered);
-      assert.deepEqual(app.state.reviewedReferences, ['오리속편환', '오리원기탕', '맥문동탕']);
+      assert.deepEqual(app.state.reviewedReferences, ['오리속편탕', '오리원기탕', '맥문동탕']);
       assert.ok(app.state.instruction.includes(buildClinicPrescriptionContext(CLINIC_PRESCRIPTIONS.map(formula => formula.name))));
-      if (fixed) assert.deepEqual(JSON.parse(app.state.prompt).formulaNames, ['오리속편환', '오리원기탕', '맥문동탕']);
+      if (fixed) assert.deepEqual(JSON.parse(app.state.prompt).formulaNames, ['오리속편탕', '오리원기탕', '맥문동탕']);
     }
     assert.equal((await app.post('청심연자음')).status, 200);
     assert.ok(!app.state.instruction.includes('[원장 승인 원내 처방 구성'));
@@ -116,7 +116,7 @@ test('unregistered custom names never receive trusted alias context', async () =
   const app = await harness();
   try {
     for (const fixed of [false, true]) {
-      for (const name of ['오리미등록탕', '오리속편환가미', '오리원기탕2']) {
+      for (const name of ['오리미등록탕', '오리속편탕가미', '오리원기탕2']) {
         assert.equal((await app.post(name, fixed)).status, 200);
         assert.equal(app.state.reviewedName, name);
         assert.ok(!app.state.instruction.includes('[원장 승인 원내 처방 구성'));
@@ -129,7 +129,7 @@ test('unregistered custom names never receive trusted alias context', async () =
 test('public review text cannot activate the private formula-composition context', async () => {
   const app = await harness();
   try {
-    const response = await app.post('', false, publicReviewContext('오리속편환을 안내받았어요.', ''));
+    const response = await app.post('', false, publicReviewContext('오리속편탕을 안내받았어요.', ''));
     assert.equal(response.status, 200);
     assert.equal(app.state.reviewedName, '');
     assert.ok(!app.state.instruction.includes('[원장 승인 원내 처방 구성'));
@@ -144,11 +144,11 @@ test('the final API boundary rejects aliases and established formula names in an
       app.state.leak = leak;
       for (const field of ['strategy', 'responseDraft', 'staffTip'] as const) {
         app.state.leakField = field;
-        const response = await app.post('오리속편환+오리원기탕');
+        const response = await app.post('오리속편탕+오리원기탕');
         assert.equal(response.status, 422, `${field}: ${leak}`);
         assert.equal((await response.json()).code, 'PRESCRIPTION_IN_OUTPUT');
       }
-      const fixed = await app.post('오리속편환+오리원기탕', true);
+      const fixed = await app.post('오리속편탕+오리원기탕', true);
       assert.equal(fixed.status, 422, `fixed: ${leak}`);
       assert.equal((await fixed.json()).code, 'PRESCRIPTION_IN_OUTPUT');
     }
@@ -160,20 +160,20 @@ test('only the dedicated field authorizes the product name, including a check-in
   const app = await harness();
   try {
     const checkIn = { input: '', selectedSituations: ['원장', '한약 복용/경과'] };
-    const response = await app.post('오리 속편환', false, checkIn);
+    const response = await app.post('오리 속편탕', false, checkIn);
     assert.equal(response.status, 200);
-    assert.match((await response.json()).text, /오리속편환은 소화를 도와/);
+    assert.match((await response.json()).text, /오리속편탕은 소화를 도와/);
     assert.match(app.state.instruction, /이번 한약은/);
     for (const extra of [
-      { input: '지난번에 오리속편환을 드셨습니다.', prescriptionName: '' },
-      { direction: '오리속편환이라고 쓰세요.', prescriptionName: '' },
+      { input: '지난번에 오리속편탕을 드셨습니다.', prescriptionName: '' },
+      { direction: '오리속편탕이라고 쓰세요.', prescriptionName: '' },
       { selectedSituations: ['리뷰 답변'] },
       { selectedSituations: ['한약 복용/경과'] },
-      { prescriptionName: '오리속편환가미' },
+      { prescriptionName: '오리속편탕가미' },
     ]) {
-      const result = await app.post('오리속편환', false, extra);
+      const result = await app.post('오리속편탕', false, extra);
       assert.equal(result.status, 200);
-      assert.doesNotMatch((await result.json()).text, /오리속편환/);
+      assert.doesNotMatch((await result.json()).text, /오리속편탕/);
     }
   } finally { await app.close(); }
 });

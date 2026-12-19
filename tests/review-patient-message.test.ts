@@ -556,7 +556,7 @@ test('a private formula needs a staff-supplied action to justify an explanation'
 
 
 test('named effect review repairs the subject and ties it to the correct treatment', async t => {
-  const context = { ...freeInput, symptoms: '식후 더부룩함', input: '한약 설명', prescriptionName: '오리속편환', selectedSituations: ['원장'] };
+  const context = { ...freeInput, symptoms: '식후 더부룩함', input: '한약 설명', prescriptionName: '오리속편탕', selectedSituations: ['원장'] };
   const action = '소화를 도와';
   const draft = '소화를 도와 식사 후 더부룩한 느낌을 덜어 드리기 위한 한약입니다.';
   const repaired = '이번 한약은 ' + draft;
@@ -576,7 +576,7 @@ test('named effect review repairs the subject and ties it to the correct treatme
     assert.equal(reviewed.effectParagraph, repaired);
   });
   await t.test('an unreviewed direct name from the model is still rejected', async st => {
-    const leaked = '오리속편환은 ' + draft;
+    const leaked = '오리속편탕은 ' + draft;
     provider(st, { ...keep, formulaEffects: effects(leaked) });
     await assert.rejects(reviewFree(context, { ...clean, responseDraft: leaked }), { status: 503 });
   });

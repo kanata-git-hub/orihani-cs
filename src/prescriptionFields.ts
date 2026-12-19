@@ -78,7 +78,8 @@ export function getEffectPrescriptionNames(message: string, direction: string, p
 }
 
 export function findDisclosedPrescription(text: string, inputNames: string[] = []): string | null {
-  return referenced(text, inputNames)[0] || null;
+  // Retired names may still appear in a pasted message or an older draft.
+  return referenced(text, [...inputNames, '오리속편환'])[0] || null;
 }
 
 export function inspectSymptomField(raw: string, inputNames: string[] = []) {
@@ -122,7 +123,7 @@ export function namesSokpyeon(prescriptionName = ''): boolean {
 export function namedEffectInstruction(prescriptionName = ''): string {
   if (!namesSokpyeon(prescriptionName)) return '';
   return `
-사용한 처방명 칸의 ${SOKPYEON}은 이번 설명 대상이다. 환자 본문에서 이 약의 작용을 설명하는 문장 하나를 반드시 “${EFFECT_SUBJECT.trim()}”으로 시작한다. 그 문장의 첫머리에만 이 표현을 한 번 쓴다. 인사·복용 확인과 다른 처방의 작용은 별도 문장으로 쓴다. 제품명 자체는 쓰지 않는다. 소화를 어떻게 돕고 어떤 불편을 덜려는지 쉬운 존댓말로 설명한다. 증상이나 약재를 나열하거나 효과를 단정하지 않는다.
+사용한 처방명 칸의 ${SOKPYEON}은 이번 설명 대상이다. 환자 본문에서 이 약의 작용을 설명하는 문장 하나를 반드시 “${EFFECT_SUBJECT.trim()}”으로 시작한다. 그 문장의 첫머리에만 이 표현을 한 번 쓴다. 인사·복용 확인과 다른 처방의 작용은 별도 문장으로 쓴다. 제품명은 검수 후 시스템이 붙이므로 초안에 직접 쓰지 않는다. 직원 안내에는 약 이름이나 명칭 공개·비공개에 관한 지시를 넣지 않는다. 소화를 어떻게 돕고 어떤 불편을 덜려는지 쉬운 존댓말로 설명한다. 증상이나 약재를 나열하거나 효과를 단정하지 않는다.
 `;
 }
 

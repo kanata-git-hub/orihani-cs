@@ -1,6 +1,6 @@
 // Only patient-facing treatment goals are needed for this product.
 // Do not infer a recipe or dosages from the retired ingredient list.
-export const SOKPYEON = '오리속편환';
+export const SOKPYEON = '오리속편탕';
 export const CLINIC_PRESCRIPTIONS = [
   {
     name: SOKPYEON,
