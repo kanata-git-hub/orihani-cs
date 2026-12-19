@@ -1,11 +1,12 @@
 import { authFetch } from '../authFetch';
 import { buildSystemInstruction } from '../constants';
 import type { AnalyzeParams } from '../types';
-import { MESSAGE_REVIEW_VERSION, INVALID_PATIENT_MESSAGE, normalizePatientMessage } from '../patientMessageText';
+import { MESSAGE_REVIEW_VERSION, INVALID_PATIENT_MESSAGE, normalizePatientMessage, parseAnalysisResult } from '../patientMessageText';
 import { canStartHerbalCheckIn, normalizeHerbalFollowupSituations, isStaffHerbalProgress, staffHerbalProgressContext, isHerbalFollowup, herbalFollowupError, buildHerbalFollowup, isFixedEffectParagraph } from '../herbalFollowup';
 import { buildPrivatePatientPrompt } from '../patientPrompt';
 import { fixedSymptomTerms, retainsAllFixedSymptoms, inspectPatientSymptomInput, resolvePatientSymptoms, symptomInputError } from '../patientSymptoms';
-import { getEnteredPrescriptionNames, getEffectPrescriptionNames, getReferencedPrescriptions, findDisclosedPrescription } from '../prescriptionFields';
+import { getEnteredPrescriptionNames, getEffectPrescriptionNames, getReferencedPrescriptions, findDisclosedPrescription,
+  namesSokpyeon, hasSingleSubject, NAMED_SUBJECT, EFFECT_SUBJECT } from '../prescriptionFields';
 import { isPublicReview, publicReviewContext, publicReviewPrompt, REVIEW_FOLLOWUP_CONFLICT } from '../publicReview';
 
 export const PRESCRIPTION_OUTPUT_ERROR = '처방명이 포함된 문안이라 표시할 수 없습니다. 다시 생성해 주세요.';
@@ -78,7 +79,16 @@ export const analyzePatientMessage = async (form: AnalyzeParams) => {
     if (data.text !== canonical) throw new Error(REVIEW_UNAVAILABLE);
   }
   const privateNames = staffProgress ? [...prescriptionNames, ...field.prescriptions, ...getEnteredPrescriptionNames(form.prescriptionName)] : prescriptionNames;
-  if (findDisclosedPrescription(normalizePatientMessage(data.text), privateNames)) {
+  let checkedText = normalizePatientMessage(data.text);
+  if (namesSokpyeon(prescriptionName)) {
+    const { responseDraft } = parseAnalysisResult(checkedText);
+    if (!hasSingleSubject(responseDraft, NAMED_SUBJECT) ||
+        (fixed && !hasSingleSubject(data.effectParagraph, NAMED_SUBJECT))) throw new Error(REVIEW_UNAVAILABLE);
+    // Undo only the server-rendered subject inside the patient section.
+    const start = checkedText.indexOf('###2###');
+    checkedText = checkedText.slice(0, start) + checkedText.slice(start).replace(NAMED_SUBJECT, EFFECT_SUBJECT);
+  }
+  if (findDisclosedPrescription(checkedText, privateNames)) {
     throw new Error(PRESCRIPTION_OUTPUT_ERROR);
   }
   return { text: data.text as string, symptoms: verifiedSymptoms };

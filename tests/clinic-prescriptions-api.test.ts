@@ -10,7 +10,7 @@ import { publicReviewContext } from '../src/publicReview.ts';
 const establishedFormulaNames = [
   '육군자탕', '향소산', '반하후박탕', '복령음', '이진탕', '평위산', '청심연자음', '청서익기탕', '소요산',
 ];
-const effect = '소화 기능을 도와 불편을 덜어 줍니다.';
+const effect = '이번 한약은 소화를 도와 식사 후 더부룩함을 덜어 드리기 위한 약입니다.';
 const cleanResult = { strategy: '복용 경과를 확인합니다.', responseDraft: effect, staffTip: '불편의 변화를 확인해 주세요.' };
 const source = {
   patientName: '테스트', symptoms: '소화불량', input: '이번 처방의 작용을 안내해 주세요.', direction: '',
@@ -57,7 +57,7 @@ async function harness() {
   };
 }
 
-test('ordinary and fixed generation receive ingredient-only alias context and review keeps the entered names', async () => {
+test('ordinary and fixed generation receive approved alias context and review keeps the entered names', async () => {
   const app = await harness();
   try {
     for (const fixed of [false, true]) {
@@ -66,7 +66,7 @@ test('ordinary and fixed generation receive ingredient-only alias context and re
         assert.equal(response.status, 200);
         assert.ok(app.state.instruction.includes(buildClinicPrescriptionContext([formula.name])));
         const other = CLINIC_PRESCRIPTIONS.find(candidate => candidate.name !== formula.name)!;
-        assert.ok(!app.state.instruction.includes(`${other.name} 약재:`));
+        assert.ok(!app.state.instruction.includes(other.name));
         const reference = buildClinicPrescriptionContext([formula.name]);
         assert.ok(!/\d+(?:\.\d+)?\s*(?:mg|g|그램|밀리그램|미)/u.test(reference));
         assert.ok(!app.state.instruction.includes('가장 많은 양 하나'));
@@ -78,8 +78,15 @@ test('ordinary and fixed generation receive ingredient-only alias context and re
         } else {
           assert.ok(app.state.prompt.includes(JSON.stringify({ prescriptionName: formula.name })));
         }
-        const body = JSON.stringify(await response.json());
-        for (const name of [formula.name, ...establishedFormulaNames]) assert.ok(!body.includes(name));
+        const result = await response.json();
+        const [strategy, patient, tip] = result.text.split(/###(?:2|3)###/);
+        const named = formula.name === '오리속편환';
+        const expected = named ? effect.replace('이번 한약은', '오리속편환은') : effect;
+        assert.ok(patient.includes(expected));
+        assert.equal(patient.split(formula.name).length, named ? 2 : 1);
+        if (fixed) assert.equal(result.effectParagraph, expected);
+        assert.ok(!strategy.includes(formula.name) && !tip.includes(formula.name));
+        for (const name of [other.name, ...establishedFormulaNames]) assert.ok(!JSON.stringify(result).includes(name));
       }
     }
   } finally { await app.close(); }
@@ -90,7 +97,11 @@ test('combined aliases retain two review identities and ordinary formulas are no
   try {
     const entered = '오리 속편환 + 오리원기탕 + 맥문동탕';
     for (const fixed of [false, true]) {
-      assert.equal((await app.post(entered, fixed)).status, 200);
+      const response = await app.post(entered, fixed);
+      assert.equal(response.status, 200);
+      const { text } = await response.json();
+      assert.match(text, /오리속편환은 소화를 도와/);
+      assert.doesNotMatch(text, /오리원기탕|맥문동탕/);
       assert.equal(app.state.reviewedName, entered);
       assert.deepEqual(app.state.reviewedReferences, ['오리속편환', '오리원기탕', '맥문동탕']);
       assert.ok(app.state.instruction.includes(buildClinicPrescriptionContext(CLINIC_PRESCRIPTIONS.map(formula => formula.name))));
@@ -144,3 +155,25 @@ test('the final API boundary rejects aliases and established formula names in an
   } finally { await app.close(); }
 });
 
+
+test('only the dedicated field authorizes the product name, including a check-in without message text', async () => {
+  const app = await harness();
+  try {
+    const checkIn = { input: '', selectedSituations: ['원장', '한약 복용/경과'] };
+    const response = await app.post('오리 속편환', false, checkIn);
+    assert.equal(response.status, 200);
+    assert.match((await response.json()).text, /오리속편환은 소화를 도와/);
+    assert.match(app.state.instruction, /이번 한약은/);
+    for (const extra of [
+      { input: '지난번에 오리속편환을 드셨습니다.', prescriptionName: '' },
+      { direction: '오리속편환이라고 쓰세요.', prescriptionName: '' },
+      { selectedSituations: ['리뷰 답변'] },
+      { selectedSituations: ['한약 복용/경과'] },
+      { prescriptionName: '오리속편환가미' },
+    ]) {
+      const result = await app.post('오리속편환', false, extra);
+      assert.equal(result.status, 200);
+      assert.doesNotMatch((await result.json()).text, /오리속편환/);
+    }
+  } finally { await app.close(); }
+});

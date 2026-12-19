@@ -370,3 +370,22 @@ test('an earlier release or a partial symptom list cannot supply a copyable resp
   await assert.rejects(loadService({ reviewed:true, text:partial }).generate({ ...params, selectedSituations:['한약 복용/경과'] }), /검수가 완료되지/);
 });
 
+
+test('only a single named patient effect can pass the client check', async () => {
+  const fields = { ...params, patientName: '가상', symptoms: '소화불량', prescriptionName: '오리 속편환 + 오령산',
+    selectedSituations: ['원장', '한약 복용/경과'], input: '' };
+  const effect = '오리속편환은 소화를 도와 식사 뒤의 불편함을 덜어 드리기 위한 한약입니다.';
+  const text = '###1###\n요지\n\n###2###\n안녕하세요.\n\n' + effect + '\n\n###3###\n안내';
+  assert.equal(await loadService(text).generate(fields), text);
+  const fixed = { ...fields, selectedSituations: [followup.HERBAL_FOLLOWUP_SITUATION] };
+  const verified = { reviewed: true, reviewVersion: format.MESSAGE_REVIEW_VERSION, symptoms: fixed.symptoms,
+    effectParagraph: effect, text: followup.buildHerbalFollowup(fixed, effect) };
+  assert.equal(await loadService(verified).generate(fixed), verified.text);
+  for (const bad of [text + ' 오리속편환', text.replace('요지', effect), text.replace(effect, effect + ' ' + effect),
+    text.replace(effect, effect + ' 오령산'), text.replace(effect, effect + ' 오리 원기탕'), text.replace(effect, '이 한약은 소화를 돕습니다.')]) {
+    await assert.rejects(loadService(bad).generate(fields), /처방명이 포함|검수가 완료되지/);
+  }
+  for (const prescriptionName of ['오리속편환가미', '오리원기탕', '']) {
+    await assert.rejects(loadService(text).generate({ ...fields, prescriptionName, input: '오리속편환 설명' }), /처방명이 포함/);
+  }
+});

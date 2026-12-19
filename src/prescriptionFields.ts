@@ -1,4 +1,4 @@
-import { clinicPrescriptionNames } from './clinicPrescriptions.ts';
+import { clinicPrescriptionNames, SOKPYEON } from './clinicPrescriptions.ts';
 
 // An exact clinic vocabulary, not a diagnosis inferred from the last syllable.
 // Private names and abbreviations can also be supplied explicitly as “처방명: …”.
@@ -111,3 +111,25 @@ export function inspectSymptomField(raw: string, inputNames: string[] = []) {
   };
 }
 
+// The two models always write and review anonymous text. Only a dedicated
+// prescription-field entry can authorize the final, single subject substitution.
+export const EFFECT_SUBJECT = '이번 한약은 ';
+export const NAMED_SUBJECT = SOKPYEON + '은 ';
+export function namesSokpyeon(prescriptionName = ''): boolean {
+  return getEnteredPrescriptionNames(prescriptionName).includes(SOKPYEON);
+}
+
+export function namedEffectInstruction(prescriptionName = ''): string {
+  if (!namesSokpyeon(prescriptionName)) return '';
+  return `
+사용한 처방명 칸의 ${SOKPYEON}은 이번 설명 대상이다. 환자 본문에서 이 약의 작용을 설명하는 문장 하나를 반드시 “${EFFECT_SUBJECT.trim()}”으로 시작한다. 그 문장의 첫머리에만 이 표현을 한 번 쓴다. 인사·복용 확인과 다른 처방의 작용은 별도 문장으로 쓴다. 제품명 자체는 쓰지 않는다. 소화를 어떻게 돕고 어떤 불편을 덜려는지 쉬운 존댓말로 설명한다. 증상이나 약재를 나열하거나 효과를 단정하지 않는다.
+`;
+}
+
+// Both the reviewer and the renderer require an unambiguous sentence start.
+export function hasSingleSubject(text: string, subject: string): boolean {
+  const i = text.indexOf(subject);
+  return i >= 0 && i === text.lastIndexOf(subject) &&
+    (i === 0 || /(?:\n[ \t]*|[.!?。！？][ \t]+)$/u.test(text.slice(0, i))) &&
+    /[가-힣]/u.test(text.slice(i + subject.length).split(/[.!?。！？\n]/u, 1)[0]);
+}

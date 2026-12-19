@@ -554,3 +554,30 @@ test('a private formula needs a staff-supplied action to justify an explanation'
   });
 });
 
+
+test('named effect review repairs the subject and ties it to the correct treatment', async t => {
+  const context = { ...freeInput, symptoms: '식후 더부룩함', input: '한약 설명', prescriptionName: '오리속편환', selectedSituations: ['원장'] };
+  const action = '소화를 도와';
+  const draft = '소화를 도와 식사 후 더부룩한 느낌을 덜어 드리기 위한 한약입니다.';
+  const repaired = '이번 한약은 ' + draft;
+  const effects = (patientQuote: string) => [{ index: 0, kind: 'explained', action, patientQuote, sourceQuote: '' }];
+  await t.test('repairs a free response with no unique subject', async st => {
+    const mock = providerSequence(st, [
+      { ...keep, formulaEffects: effects(draft) },
+      { status: 'revise', ...clean, responseDraft: repaired, formulaEffects: effects(repaired) },
+    ]);
+    const result = await reviewFree(context, { ...clean, responseDraft: draft });
+    assert.equal(mock.mock.calls.length, 2);
+    assert.equal(result.responseDraft, repaired);
+  });
+  await t.test('the closing message retains that effect and verifies the complete quote', async st => {
+    provider(st, { items: [{ index: 0, kind: 'symptom' }], formulaEffects: effects(repaired), effectParagraph: repaired });
+    const reviewed = await reviewFixedSymptoms({ ...context, selectedSituations: ['한약 마무리 안내'] }, '고정 본문', repaired);
+    assert.equal(reviewed.effectParagraph, repaired);
+  });
+  await t.test('an unreviewed direct name from the model is still rejected', async st => {
+    const leaked = '오리속편환은 ' + draft;
+    provider(st, { ...keep, formulaEffects: effects(leaked) });
+    await assert.rejects(reviewFree(context, { ...clean, responseDraft: leaked }), { status: 503 });
+  });
+});

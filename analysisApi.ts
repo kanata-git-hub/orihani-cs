@@ -5,7 +5,8 @@ import { DIRECTOR_AUTHOR, buildHerbalFollowup, canStartHerbalCheckIn, isStaffHer
 import { herbalDirectionsFor, withHerbalDirections, stripHerbalDirections, STAFF_HERBAL_DIRECTIONS_RULES } from './src/herbalDirections.ts';
 import { MESSAGE_REVIEW_VERSION, INVALID_PATIENT_MESSAGE, normalizePatientMessage, parseAnalysisResult } from './src/patientMessageText.ts';
 import { retainsAllFixedSymptoms, inspectPatientSymptomInput, resolvePatientSymptoms, symptomInputError, SYMPTOM_TREATMENT_OPTIONS } from './src/patientSymptoms.ts';
-import { findDisclosedPrescription, getEnteredPrescriptionNames, getEffectPrescriptionNames, getReferencedPrescriptions } from './src/prescriptionFields.ts';
+import { findDisclosedPrescription, getEnteredPrescriptionNames, getEffectPrescriptionNames, getReferencedPrescriptions,
+  EFFECT_SUBJECT, NAMED_SUBJECT, hasSingleSubject, namedEffectInstruction } from './src/prescriptionFields.ts';
 import type { AnalyzeParams } from './src/types/index.ts';
 import { FixedSymptomInputError, reviewFixedSymptoms, reviewFree } from './reviewPatientMessage.ts';
 import { requireUser } from './serverSecurity.ts';
@@ -84,6 +85,7 @@ export function analysisEndpoint(generate: Generate, authenticate: RequestHandle
       const messageNames = getReferencedPrescriptions(context.input, context.direction);
       const prescriptionReferences = staffProgress ? messageNames : [...new Set([...fieldNames, ...messageNames])];
       const privateNames = [...prescriptionNames, ...fieldNames, ...messageNames];
+      const effectRule = namedEffectInstruction(context.prescriptionName);
       let text: string;
       let effectParagraph: string | undefined;
       if (fixed) {
@@ -93,7 +95,7 @@ export function analysisEndpoint(generate: Generate, authenticate: RequestHandle
         if (formulaNames.length) {
           const basis = { symptoms, input: context.input, direction: context.direction, prescriptionName: context.prescriptionName, formulaNames };
           const lengthGuide = fixedEffectLengthInstruction(fixedEffectLengthTarget(draft, formulaNames.length));
-          effectDraft = (await generate(fixedEffectWriting + '\n' + lengthGuide + buildClinicPrescriptionContext(formulaNames), JSON.stringify(basis)))?.trim() || '';
+          effectDraft = (await generate(fixedEffectWriting + '\n' + lengthGuide + buildClinicPrescriptionContext(formulaNames) + effectRule, JSON.stringify(basis)))?.trim() || '';
           if (!effectDraft) throw new Error(INVALID_PATIENT_MESSAGE);
         }
         const reviewed = await reviewers.reviewFixedSymptoms({ ...context, symptoms, prescriptionReferences }, draft, effectDraft);
@@ -120,7 +122,7 @@ export function analysisEndpoint(generate: Generate, authenticate: RequestHandle
         }
         const formulaContext = publicReply ? '' : buildClinicPrescriptionContext(getEffectPrescriptionNames(context.input, context.direction, context.prescriptionName));
         const directionRules = !publicReply && !directorVoice ? '\n' + STAFF_HERBAL_DIRECTIONS_RULES : '';
-        const draft = parseAnalysisResult(await generate(writingRules + formulaContext + directionRules, writingPrompt) || '');
+        const draft = parseAnalysisResult(await generate(writingRules + formulaContext + effectRule + directionRules, writingPrompt) || '');
         draft.responseDraft = directorVoice || publicReply ? withHerbalDirections(draft.responseDraft, directions) : stripHerbalDirections(draft.responseDraft);
         const clinicReference = buildClinicReference(context.selectedTreatments, context.selectedSituations, clinicalText, herbalCheckIn);
         const source = { ...context, symptoms, selectedTreatments: treatments, prescriptionReferences, clinicReference };
@@ -137,6 +139,21 @@ export function analysisEndpoint(generate: Generate, authenticate: RequestHandle
       if (findDisclosedPrescription(text, privateNames)) {
         res.status(422).json({ code: 'PRESCRIPTION_IN_OUTPUT', error: '처방명이 포함된 문안이라 표시할 수 없습니다. 다시 생성해 주세요.' });
         return;
+      }
+      // Only render the authorized subject after the complete anonymous draft
+      // passes disclosure checks. No model-supplied name is whitelisted.
+      if (effectRule) {
+        const { strategy, responseDraft, staffTip } = parseAnalysisResult(text);
+        if (!hasSingleSubject(responseDraft, EFFECT_SUBJECT) ||
+            (fixed && !hasSingleSubject(effectParagraph || '', EFFECT_SUBJECT))) {
+          throw new IncompleteEffectReview('missing_patient_evidence');
+        }
+        if (fixed) {
+          effectParagraph = effectParagraph!.replace(EFFECT_SUBJECT, NAMED_SUBJECT);
+          text = buildHerbalFollowup({ ...context, symptoms }, effectParagraph);
+        } else {
+          text = `###1###\n${strategy}\n\n###2###\n${responseDraft.replace(EFFECT_SUBJECT, NAMED_SUBJECT)}\n\n###3###\n${staffTip}`;
+        }
       }
       res.json({ text, reviewed: true, reviewVersion: MESSAGE_REVIEW_VERSION, symptoms, effectParagraph });
     } catch (error) {
