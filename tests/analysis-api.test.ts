@@ -47,7 +47,7 @@ test('a dedicated prescription reaches ordinary and fixed writing and review, bu
       assert.equal(source.symptoms, '부종');
       return { terms:['부종'], effectParagraph:effect };
     },
-  }));
+  }, async () => ''));
   const server = app.listen(0, '127.0.0.1');
   await new Promise<void>(resolve => server.once('listening', resolve));
   const url = 'http://127.0.0.1:' + (server.address() as {port:number}).port + '/generate';
@@ -132,7 +132,7 @@ test('staff directions are removed after review, director directions appear once
       return { ...draft, responseDraft: greeting + '\n\n' + HERBAL_DIRECTIONS + '\n\n' + HERBAL_DIRECTIONS };
     },
     async reviewFixedSymptoms() { return { terms: ['소화불량'], effectParagraph: '' }; },
-  }));
+  }, async () => ''));
   const server = app.listen(0, '127.0.0.1');
   await new Promise<void>(resolve => server.once('listening', resolve));
   const url = 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/generate';
@@ -235,7 +235,7 @@ test('authenticated generation returns only reviewed free messages and canonical
       assert.equal(context.symptoms, '눈 주위 가려움, 피로');
       return { terms: ['눈 주위 가려움', '피로'], effectParagraph: '' };
     }
-  }));
+  }, async () => ''));
   const server = app.listen(0, '127.0.0.1');
   await new Promise<void>(resolve => server.once('listening', resolve));
   const root = 'http://127.0.0.1:' + (server.address() as {port: number}).port;

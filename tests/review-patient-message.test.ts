@@ -1,3 +1,4 @@
+import { configureClinicProducts } from '../src/clinicPrescriptions.ts';
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { reviewFixedSymptoms, reviewFree } from '../reviewPatientMessage.ts';
@@ -555,10 +556,17 @@ test('a private formula needs a staff-supplied action to justify an explanation'
 });
 
 
+const examples = [
+  { name: '시험가탕', purpose: '가상작용가', legacyNames: ['시험옛환'] },
+  { name: '시험나탕', purpose: '가상작용나' },
+];
+
 test('named effect review repairs the subject and ties it to the correct treatment', async t => {
-  const context = { ...freeInput, symptoms: '식후 더부룩함', input: '한약 설명', prescriptionName: '오리속편탕', selectedSituations: ['원장'] };
-  const action = '소화를 도와';
-  const draft = '소화를 도와 식사 후 더부룩한 느낌을 덜어 드리기 위한 한약입니다.';
+  configureClinicProducts(JSON.stringify(examples));
+  t.after(() => configureClinicProducts());
+  const context = { ...freeInput, symptoms: '시험항목가', input: '한약 설명', prescriptionName: '시험가탕', selectedSituations: ['원장'] };
+  const action = '가상작용가를';
+  const draft = '가상작용가를 나타냅니다.';
   const repaired = '이번 한약은 ' + draft;
   const effects = (patientQuote: string) => [{ index: 0, kind: 'explained', action, patientQuote, sourceQuote: '' }];
   await t.test('repairs a free response with no unique subject', async st => {
@@ -576,8 +584,36 @@ test('named effect review repairs the subject and ties it to the correct treatme
     assert.equal(reviewed.effectParagraph, repaired);
   });
   await t.test('an unreviewed direct name from the model is still rejected', async st => {
-    const leaked = '오리속편탕은 ' + draft;
+    const leaked = '시험가탕은 ' + draft;
     provider(st, { ...keep, formulaEffects: effects(leaked) });
     await assert.rejects(reviewFree(context, { ...clean, responseDraft: leaked }), { status: 503 });
+  });
+});
+
+test('paired clinic products each require their own patient evidence in ordinary and closing messages', async t => {
+  configureClinicProducts(JSON.stringify(examples));
+  t.after(() => configureClinicProducts());
+  const context = { ...freeInput, symptoms: '시험항목가, 시험항목나', input: '한약 설명',
+    prescriptionName: '시험나탕 + 시험가탕', selectedSituations: ['원장'] };
+  const second = '첫 번째 한약은 가상작용나를 나타냅니다.';
+  const first = '두 번째 한약은 가상작용가를 나타냅니다.';
+  const responseDraft = second + ' ' + first;
+  const formulaEffects = [
+    { index: 0, kind: 'explained', action: '가상작용나를', patientQuote: second, sourceQuote: '' },
+    { index: 1, kind: 'explained', action: '가상작용가를', patientQuote: first, sourceQuote: '' },
+  ];
+  await t.test('ordinary review checks each product even with a reordered verdict', async st => {
+    provider(st, { ...keep, formulaEffects: [...formulaEffects].reverse() });
+    const result = await reviewFree(context, { ...clean, responseDraft });
+    assert.equal(result.responseDraft, responseDraft);
+  });
+  await t.test('closing review checks the complete paired paragraph', async st => {
+    provider(st, { items: [0, 1].map(index => ({ index, kind: 'symptom' })), formulaEffects, effectParagraph: responseDraft });
+    const result = await reviewFixedSymptoms({ ...context, selectedSituations: ['한약 마무리 안내'] }, '고정 본문', responseDraft);
+    assert.equal(result.effectParagraph, responseDraft);
+  });
+  await t.test('reversed citations cannot switch which product receives a name', async st => {
+    provider(st, { ...keep, formulaEffects: formulaEffects.map(item => ({ ...item, index: 1 - item.index })) });
+    await assert.rejects(reviewFree(context, { ...clean, responseDraft }), { status: 503 });
   });
 });

@@ -1,4 +1,4 @@
-import { clinicPrescriptionNames, SOKPYEON } from './clinicPrescriptions.ts';
+import { clinicNames } from './clinicPrescriptions.ts';
 
 // An exact clinic vocabulary, not a diagnosis inferred from the last syllable.
 // Private names and abbreviations can also be supplied explicitly as “처방명: …”.
@@ -19,7 +19,7 @@ const formulaNames = `
 죽엽석고탕 지백지황환 지실소비환 지실작약산 지황음자 진무탕 창부도담탕 천궁다조산 천왕보심단 청상방풍탕 청서익기탕
 청심연자음 청심연자탕 청폐탕 총명탕 통규활혈탕 통도산 팔미지황원 팔미지황탕 팔미지황환 팔물탕 팔진탕 평위산 향사육군자탕
 향사평위산 향소산 행소탕 형개연교탕 향부자팔물탕 화개산 황기건중탕 황금탕 황련아교탕 황련해독탕 황련탕 회춘양격산
-溫清飲 温清飲 半夏瀉心湯 半夏泻心汤`.trim().split(/\s+/).concat(clinicPrescriptionNames);
+溫清飲 温清飲 半夏瀉心湯 半夏泻心汤`.trim().split(/\s+/);
 
 const label = /(?:처방명|한약명|약명|처방|처방약|복용약)\s*[:：=]\s*/u;
 const privateFormula = /^(?:(?:가미|가감|원내|자체)[가-힣A-Za-z0-9-]{1,24}(?:탕|산|환|음|단|고|방)|[\p{Script=Han}]{2,20}[湯汤丸散方])$/u;
@@ -32,7 +32,7 @@ const ambiguous = '질환·증상에는 증상만 남겨 주세요. 처방 이�
 
 function referenced(text: string, extra: string[] = []): string[] {
   const normalized = compact(text);
-  const names = [...new Set([...extra, ...formulaNames])].filter(name => name && !generic.has(name) && normalized.includes(compact(name)));
+  const names = [...new Set([...extra, ...formulaNames, ...clinicNames().active])].filter(name => name && !generic.has(name) && normalized.includes(compact(name)));
   return names.sort((a, b) => b.length - a.length);
 }
 
@@ -52,7 +52,8 @@ export function getReferencedPrescriptions(...fields: string[]): string[] {
 }
 
 export function isKnownPrescriptionName(name: string): boolean {
-  return formulaNames.includes(compact(name));
+  const token = compact(name);
+  return formulaNames.includes(token) || clinicNames().active.includes(token);
 }
 
 export function getEnteredPrescriptionNames(value = ''): string[] {
@@ -79,7 +80,7 @@ export function getEffectPrescriptionNames(message: string, direction: string, p
 
 export function findDisclosedPrescription(text: string, inputNames: string[] = []): string | null {
   // Retired names may still appear in a pasted message or an older draft.
-  return referenced(text, [...inputNames, '오리속편환'])[0] || null;
+  return referenced(text, [...inputNames, ...clinicNames().blocked])[0] || null;
 }
 
 export function inspectSymptomField(raw: string, inputNames: string[] = []) {
@@ -112,18 +113,25 @@ export function inspectSymptomField(raw: string, inputNames: string[] = []) {
   };
 }
 
-// The two models always write and review anonymous text. Only a dedicated
-// prescription-field entry can authorize the final, single subject substitution.
-export const EFFECT_SUBJECT = '이번 한약은 ';
-export const NAMED_SUBJECT = SOKPYEON + '은 ';
-export function namesSokpyeon(prescriptionName = ''): boolean {
-  return getEnteredPrescriptionNames(prescriptionName).includes(SOKPYEON);
+// Match only the dedicated field. Both models keep all labels anonymous until
+// the review has tied each authorized subject to its own effect and quotation.
+export function namedEffects(prescriptionName = '') {
+  const entered = getEnteredPrescriptionNames(prescriptionName).filter(name => clinicNames().active.includes(name));
+  return entered.map((name, index) => ({
+    name,
+    subject: entered.length === 1 ? '이번 한약은 ' : index === 0 ? '첫 번째 한약은 ' : '두 번째 한약은 ',
+    label: name + '은 ',
+  }));
 }
 
-export function namedEffectInstruction(prescriptionName = ''): string {
-  if (!namesSokpyeon(prescriptionName)) return '';
+export function namedEffectInstruction(effects: ReturnType<typeof namedEffects>): string {
+  if (!effects.length) return '';
+  const rules = effects.map(({ name, subject }) =>
+    `${name}의 작용을 설명하는 문장은 반드시 “${subject.trim()}”으로 시작한다.`);
   return `
-사용한 처방명 칸의 ${SOKPYEON}은 이번 설명 대상이다. 환자 본문에서 이 약의 작용을 설명하는 문장 하나를 반드시 “${EFFECT_SUBJECT.trim()}”으로 시작한다. 그 문장의 첫머리에만 이 표현을 한 번 쓴다. 인사·복용 확인과 다른 처방의 작용은 별도 문장으로 쓴다. 제품명은 검수 후 시스템이 붙이므로 초안에 직접 쓰지 않는다. 직원 안내에는 약 이름이나 명칭 공개·비공개에 관한 지시를 넣지 않는다. 소화를 어떻게 돕고 어떤 불편을 덜려는지 쉬운 존댓말로 설명한다. 증상이나 약재를 나열하거나 효과를 단정하지 않는다.
+사용한 처방명 칸에 입력한 아래 약은 각각 한 문장으로 따로 설명한다.
+${rules.join('\n')}
+지정한 첫머리는 환자 본문에서 해당 약의 설명에만 한 번씩 쓴다. 인사·복용 확인과 다른 처방의 작용은 별도 문장으로 쓴다. 제품명은 검수 후 시스템이 붙이므로 초안에 직접 쓰지 않는다. 환자 본문·상담 요지·직원 대처 팁 어디에도 명칭의 공개 여부나 편집 과정에 관한 언급·지시를 쓰지 않는다. 각 약이 어떻게 돕고 어떤 불편을 덜려는지 쉬운 존댓말로 설명한다. 증상이나 약재를 나열하거나 효과를 단정하지 않는다.
 `;
 }
 

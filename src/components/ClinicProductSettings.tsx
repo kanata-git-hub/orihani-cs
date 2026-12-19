@@ -80,7 +80,7 @@ export function ClinicProductSettings() {
       }
       // Refresh both fields and version from the server's committed snapshot.
       const settings = await readSettings(response);
-      if (!settings.rows.length) throw new Error();
+      if (!settings.version || settings.rows.length !== products.length) throw new Error();
       setSaved(settings);
       setRows(settings.rows);
       setSuccess(true);
@@ -100,18 +100,18 @@ export function ClinicProductSettings() {
         {saved && rows.map((row, index) => {
           const update = (patch: Partial<Row>) => change(rows.map((item, i) => i === index ? { ...item, ...patch } : item));
           return (
-            <fieldset key={index} disabled={!!busy || conflict} className="min-w-0 space-y-3 border-t border-[#552c24]/10 text-sm font-bold">
+            <fieldset key={index} disabled={!!busy} className="min-w-0 space-y-3 border-t border-[#552c24]/10 text-sm font-bold">
               <legend className="pr-3">한약 {index + 1}</legend>
               <div className="grid gap-3 sm:grid-cols-2">
                 <label>이름
-                  <input value={row.name} required maxLength={24} className={input} onChange={e => update({ name: e.target.value })} />
+                  <input value={row.name} readOnly={conflict} required maxLength={24} className={input} onChange={e => update({ name: e.target.value })} />
                 </label>
                 <label>이전 이름 (선택, 쉼표로 구분)
-                  <input value={row.previous} className={input} onChange={e => update({ previous: e.target.value })} />
+                  <input value={row.previous} readOnly={conflict} className={input} onChange={e => update({ previous: e.target.value })} />
                 </label>
               </div>
               <label className="block">처방 목적
-                <textarea value={row.purpose} required rows={3} maxLength={1200} className={input} onChange={e => update({ purpose: e.target.value })} />
+                <textarea value={row.purpose} readOnly={conflict} required rows={3} maxLength={1200} className={input} onChange={e => update({ purpose: e.target.value })} />
               </label>
             </fieldset>
           );

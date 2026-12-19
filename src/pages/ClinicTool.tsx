@@ -6,7 +6,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import { TREATMENT_GROUPS, SITUATION_GROUPS } from '../constants';
 import { AnalysisResult } from '../types';
-import { analyzePatientMessage, PRESCRIPTION_OUTPUT_ERROR, REVIEW_UNAVAILABLE, PatientInputError } from '../services/geminiService';
+import { analyzePatientMessage, connectClinicNames, PRESCRIPTION_OUTPUT_ERROR, REVIEW_UNAVAILABLE, PatientInputError } from '../services/geminiService';
 import { TagSelector } from '../components/TagSelector';
 import { ResultCard } from '../components/ResultCard';
 import { useAuth } from '../contexts/AuthContext';
@@ -38,6 +38,8 @@ const renderWithBoldLabels = (text: string) => {
 
 export function ClinicTool() {
   const { user } = useAuth();
+  const [displayNames, setDisplayNames] = useState<string[]>([]);
+  useEffect(() => connectClinicNames(setDisplayNames), [user?.uid]);
   const [patientName, setPatientName] = useLocalStorage<string>('app_patient_name', '');
   const [symptoms, setSymptoms] = useLocalStorage<string>('app_symptoms', '');
   const [storedPrescription, setPrescriptionName] = useLocalStorage<string>('app_prescription_name', '');
@@ -256,7 +258,9 @@ export function ClinicTool() {
               aria-describedby="prescription-help"
               className="w-full min-w-0 p-4 sm:p-5 bg-white border border-[#552c24]/20 rounded-2xl focus:ring-2 focus:ring-[#ffcd4a]/50 focus:border-[#ffcd4a] outline-none text-lg sm:text-xl" />
             <p id="prescription-help" className="text-sm sm:text-base text-[#552c24]/80">
-              오리속편탕을 입력하면 환자 문자에 “오리속편탕은…”으로 시작하는 설명이 들어갑니다. 다른 처방은 이름을 빼고 설명합니다.
+              {displayNames.length
+                ? `${displayNames.join('·')} 입력 시 환자 문자에 한약 이름과 처방 목적이 함께 들어갑니다.`
+                : '등록된 원내 한약은 환자 문자에 이름과 처방 목적이 함께 들어갑니다.'} 다른 처방은 이름을 빼고 설명합니다.
             </p>
           </div>}
           </>}

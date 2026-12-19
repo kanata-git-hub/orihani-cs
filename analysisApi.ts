@@ -6,12 +6,13 @@ import { herbalDirectionsFor, withHerbalDirections, stripHerbalDirections, STAFF
 import { MESSAGE_REVIEW_VERSION, INVALID_PATIENT_MESSAGE, normalizePatientMessage, parseAnalysisResult } from './src/patientMessageText.ts';
 import { retainsAllFixedSymptoms, inspectPatientSymptomInput, resolvePatientSymptoms, symptomInputError, SYMPTOM_TREATMENT_OPTIONS } from './src/patientSymptoms.ts';
 import { findDisclosedPrescription, getEnteredPrescriptionNames, getEffectPrescriptionNames, getReferencedPrescriptions,
-  EFFECT_SUBJECT, NAMED_SUBJECT, hasSingleSubject, namedEffectInstruction } from './src/prescriptionFields.ts';
+  namedEffects, hasSingleSubject, namedEffectInstruction, isKnownPrescriptionName } from './src/prescriptionFields.ts';
 import type { AnalyzeParams } from './src/types/index.ts';
 import { FixedSymptomInputError, reviewFixedSymptoms, reviewFree } from './reviewPatientMessage.ts';
 import { requireUser } from './serverSecurity.ts';
+import { loadProductSettings } from './productSettings.ts';
 import { IncompleteEffectReview } from './prescriptionEffectReview.ts';
-import { buildClinicPrescriptionContext } from './src/clinicPrescriptions.ts';
+import { buildClinicPrescriptionContext, clinicNames, configureClinicProducts } from './src/clinicPrescriptions.ts';
 import { isPublicReview, publicReviewContext, publicReviewPrompt, REVIEW_FOLLOWUP_CONFLICT } from './src/publicReview.ts';
 
 type Context = Required<AnalyzeParams>;
@@ -38,9 +39,34 @@ function isContext(value: unknown): value is Context {
     isStringList(c.selectedTreatments, 64, 160) && isStringList(c.selectedSituations, 64, 160);
 }
 
+function needsProductSettings(form: Context, prescriptionNames: string[]) {
+  if (form.prescriptionName.trim() || prescriptionNames.length || isHerbalFollowup(form) ||
+      form.selectedTreatments.includes('한약') || form.selectedSituations.some(item => item.includes('한약'))) return true;
+  // A pasted name can also need redaction without authorizing a named effect.
+  const text = [form.symptoms, form.input, form.direction].join(' ').normalize('NFKC').replace(/[\s\u200B-\u200D\uFEFF]+/gu, '');
+  return /한약|처방|복용|[가-힣]{2}(?:탕|환)/u.test(text);
+}
+
+const unavailableSettings = { error: '처방 정보를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.' };
+
 export function analysisEndpoint(generate: Generate, authenticate: RequestHandler = requireUser,
-  reviewers: Reviewers = { reviewFree, reviewFixedSymptoms }) {
+  reviewers: Reviewers = { reviewFree, reviewFixedSymptoms }, readSettings = loadProductSettings) {
+  async function refreshProducts() {
+    // This loader receives no request data, credentials or patient information.
+    try {
+      configureClinicProducts(await readSettings());
+      return true;
+    } catch {
+      // Keep the last validated names available for redaction. Never return provider details.
+      return false;
+    }
+  }
   const router = express.Router();
+  router.get('/product-names', authenticate, async (_req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (!await refreshProducts()) { res.status(503).json(unavailableSettings); return; }
+    res.json(clinicNames());
+  });
   // Parse only the authenticated endpoint. No other route needs a JSON body.
   router.post('/', authenticate, express.json({ limit: '256kb', inflate: false }), async (req, res) => {
     const { systemInstruction, prompt, prescriptionNames = [], patientContext } = req.body ?? {};
@@ -71,6 +97,13 @@ export function analysisEndpoint(generate: Generate, authenticate: RequestHandle
         return;
       }
       const form = publicReply ? publicReviewContext(submitted.input, submitted.direction) : submitted;
+      if (needsProductSettings(form, prescriptionNames) && !(await refreshProducts())) {
+        const direct = isStaffHerbalProgress(form.selectedSituations) ? [] : getEnteredPrescriptionNames(form.prescriptionName);
+        if (direct.some(name => !isKnownPrescriptionName(name) || clinicNames().active.includes(name))) {
+          res.status(503).json(unavailableSettings);
+          return;
+        }
+      }
       const inspected = inspectPatientSymptomInput(form);
       const staffProgress = isStaffHerbalProgress(form.selectedSituations);
       const context = staffProgress ? staffHerbalProgressContext(form, inspected.symptoms) : form;
@@ -85,7 +118,8 @@ export function analysisEndpoint(generate: Generate, authenticate: RequestHandle
       const messageNames = getReferencedPrescriptions(context.input, context.direction);
       const prescriptionReferences = staffProgress ? messageNames : [...new Set([...fieldNames, ...messageNames])];
       const privateNames = [...prescriptionNames, ...fieldNames, ...messageNames];
-      const effectRule = namedEffectInstruction(context.prescriptionName);
+      const effects = namedEffects(context.prescriptionName);
+      const effectRule = namedEffectInstruction(effects);
       let text: string;
       let effectParagraph: string | undefined;
       if (fixed) {
@@ -140,19 +174,22 @@ export function analysisEndpoint(generate: Generate, authenticate: RequestHandle
         res.status(422).json({ code: 'PRESCRIPTION_IN_OUTPUT', error: '처방명이 포함된 문안이라 표시할 수 없습니다. 다시 생성해 주세요.' });
         return;
       }
-      // Only render the authorized subject after the complete anonymous draft
+      // Render only explicitly entered products after the complete anonymous draft
       // passes disclosure checks. No model-supplied name is whitelisted.
-      if (effectRule) {
+      if (effects.length) {
         const { strategy, responseDraft, staffTip } = parseAnalysisResult(text);
-        if (!hasSingleSubject(responseDraft, EFFECT_SUBJECT) ||
-            (fixed && !hasSingleSubject(effectParagraph || '', EFFECT_SUBJECT))) {
-          throw new IncompleteEffectReview('missing_patient_evidence');
+        let rendered = fixed ? effectParagraph || '' : responseDraft;
+        for (const { subject, label } of effects) {
+          if (!hasSingleSubject(responseDraft, subject) || (fixed && !hasSingleSubject(rendered, subject))) {
+            throw new IncompleteEffectReview('missing_patient_evidence');
+          }
+          rendered = rendered.replace(subject, label);
         }
         if (fixed) {
-          effectParagraph = effectParagraph!.replace(EFFECT_SUBJECT, NAMED_SUBJECT);
+          effectParagraph = rendered;
           text = buildHerbalFollowup({ ...context, symptoms }, effectParagraph);
         } else {
-          text = `###1###\n${strategy}\n\n###2###\n${responseDraft.replace(EFFECT_SUBJECT, NAMED_SUBJECT)}\n\n###3###\n${staffTip}`;
+          text = `###1###\n${strategy}\n\n###2###\n${rendered}\n\n###3###\n${staffTip}`;
         }
       }
       res.json({ text, reviewed: true, reviewVersion: MESSAGE_REVIEW_VERSION, symptoms, effectParagraph });

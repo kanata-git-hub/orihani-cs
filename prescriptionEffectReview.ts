@@ -1,5 +1,5 @@
-import { getEffectPrescriptionNames, isKnownPrescriptionName, namesSokpyeon, namedEffectInstruction, EFFECT_SUBJECT, hasSingleSubject } from './src/prescriptionFields.ts';
-import { buildClinicPrescriptionContext, SOKPYEON } from './src/clinicPrescriptions.ts';
+import { getEffectPrescriptionNames, isKnownPrescriptionName, namedEffects, namedEffectInstruction, hasSingleSubject } from './src/prescriptionFields.ts';
+import { buildClinicPrescriptionContext } from './src/clinicPrescriptions.ts';
 
 const instruction = `
 effectPrescriptionNames는 사용한 처방명 칸과 이번 메시지, 추가 요청에서 찾은 내부 참고용 처방명이다. prescriptionName은 직원이 이번 환자에게 사용한 처방을 별도로 입력한 칸이다. 각 이름을 입력 순서대로 하나씩 확인하고 formulaEffects에 기록한다. 본문에서 이름을 숨기되 환자에게 설명할 작용은 숨기지 않는다.
@@ -58,7 +58,7 @@ type EffectVerdict = { formulaEffects?: unknown };
 export function effectReviewFor(message: string, direction: string, prescriptionName = '') {
   const names = getEffectPrescriptionNames(message, direction, prescriptionName);
   const sources = [message, direction, prescriptionName];
-  const namedIndex = namesSokpyeon(prescriptionName) ? names.indexOf(SOKPYEON) : -1;
+  const effects = namedEffects(prescriptionName);
   function validate(verdict: EffectVerdict, patientText: string, symptoms = ''): string[] {
     if (!names.length) return [];
     const items = verdict.formulaEffects;
@@ -78,20 +78,24 @@ export function effectReviewFor(message: string, direction: string, prescription
       if (!item || typeof item.action !== 'string' ||
           typeof item.patientQuote !== 'string' || typeof item.sourceQuote !== 'string') return incomplete('invalid_entry', index);
       const action = item.action.trim(), quote = item.patientQuote.trim(), source = item.sourceQuote.trim();
-      if (index === namedIndex && item.kind !== 'explained') return incomplete('invalid_classification', index);
+      const assigned = effects.find(effect => effect.name === name);
+      if (assigned && item.kind !== 'explained') return incomplete('invalid_classification', index);
       if (item.kind === 'explained') {
-        const key = action.replace(/[\p{P}\s]/gu, '');
-        if (!hasSpecificAction(action, symptoms)) return incomplete('nonspecific_action', index);
+        const specificAction = assigned && (action === assigned.subject.trim() || action.startsWith(assigned.subject))
+          ? action.slice(assigned.subject.length) : action;
+        const key = specificAction.replace(/[\p{P}\s]/gu, '');
+        if (!hasSpecificAction(specificAction, symptoms)) return incomplete('nonspecific_action', index);
         if (actions.has(key)) return incomplete('duplicate_action', index);
         const patientQuote = quotedText(patientText, quote);
         if (quote.length < 8 || !patientQuote || !quotedText(patientQuote, action)) {
           return incomplete('missing_patient_evidence', index);
         }
-        if (index === namedIndex) {
+        if (assigned) {
           const firstSentence = patientQuote.split(/[.!?。！？\n]/u, 1)[0];
-          if (!hasSingleSubject(patientText, EFFECT_SUBJECT) || !firstSentence.startsWith(EFFECT_SUBJECT) ||
+          if (!hasSingleSubject(patientText, assigned.subject) || !firstSentence.startsWith(assigned.subject) ||
               !quotedText(firstSentence, action)) return incomplete('missing_patient_evidence', index);
-        } else if (namedIndex >= 0 && patientQuote.includes(EFFECT_SUBJECT)) {
+        }
+        if (effects.some(effect => effect !== assigned && patientQuote.includes(effect.subject))) {
           return incomplete('missing_patient_evidence', index);
         }
         if (!isKnownPrescriptionName(name) && (!quotedText(source, action) ||
@@ -110,8 +114,9 @@ export function effectReviewFor(message: string, direction: string, prescription
     }
     return [...quotes];
   }
-  const labelRule = namedIndex < 0 ? '' : namedEffectInstruction(prescriptionName) +
-    `formulaEffects의 index ${namedIndex}는 explained로 판정한다. patientQuote는 “이번 한약은”으로 시작하는 그 문장 전체이며, action은 그 안의 구체적인 작용만 발췌한다. 다른 처방의 인용과 분리한다. 첫머리가 없거나 중복되면 문안을 수정한다.\n`;
+  const labelRule = namedEffectInstruction(effects) + effects.map(({ name, subject }) =>
+    `formulaEffects의 index ${names.indexOf(name)}는 explained로 판정한다. patientQuote는 “${subject.trim()}”으로 시작하는 그 문장 전체이며, action은 그 안의 구체적인 작용만 발췌한다. 다른 처방의 인용과 분리한다. 첫머리가 없거나 중복되면 문안을 수정한다.\n`
+  ).join('');
   return { names, instruction: names.length ? instruction + buildClinicPrescriptionContext(names) + labelRule : '',
     properties: names.length ? { formulaEffects: effectSchema } : {}, required: names.length ? ['formulaEffects'] : [], validate };
 }

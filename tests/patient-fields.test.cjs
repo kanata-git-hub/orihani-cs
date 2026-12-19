@@ -21,6 +21,7 @@ function loadModule(path, imports = {}) {
 }
 
 const clinic = loadModule('src/clinicPrescriptions.ts');
+clinic.setClinicNames({ active: ['시험가탕', '시험나탕'], blocked: ['시험옛환'] });
 const rx = loadModule('src/prescriptionFields.ts', { './clinicPrescriptions.ts': clinic });
 const symptoms = loadModule('src/patientSymptoms.ts', { './prescriptionFields.ts': rx });
 const directions = loadModule('src/herbalDirections.ts');
@@ -85,6 +86,7 @@ function loadService(output) {
     '../patientSymptoms': symptoms,
     '../patientPrompt': patientPrompt,
     '../prescriptionFields': rx,
+    '../clinicPrescriptions': clinic,
     '../patientMessageText': format,
     '../herbalFollowup': followup,
     '../constants': constants,
@@ -371,21 +373,45 @@ test('an earlier release or a partial symptom list cannot supply a copyable resp
 });
 
 
-test('only a single named patient effect can pass the client check', async () => {
-  const fields = { ...params, patientName: '가상', symptoms: '소화불량', prescriptionName: '오리 속편탕 + 오령산',
+test('a single product only authorizes its own patient effect', async () => {
+  const fields = { ...params, patientName: '가상', symptoms: '시험항목가', prescriptionName: '시험 가탕 + 오령산',
     selectedSituations: ['원장', '한약 복용/경과'], input: '' };
-  const effect = '오리속편탕은 소화를 도와 식사 뒤의 불편함을 덜어 드리기 위한 한약입니다.';
+  const effect = '시험가탕은 가상작용가를 나타냅니다.';
   const text = '###1###\n요지\n\n###2###\n안녕하세요.\n\n' + effect + '\n\n###3###\n안내';
   assert.equal(await loadService(text).generate(fields), text);
   const fixed = { ...fields, selectedSituations: [followup.HERBAL_FOLLOWUP_SITUATION] };
   const verified = { reviewed: true, reviewVersion: format.MESSAGE_REVIEW_VERSION, symptoms: fixed.symptoms,
     effectParagraph: effect, text: followup.buildHerbalFollowup(fixed, effect) };
   assert.equal(await loadService(verified).generate(fixed), verified.text);
-  for (const bad of [text + ' 오리속편탕', text.replace('요지', effect), text.replace(effect, effect + ' ' + effect),
-    text.replace(effect, effect + ' 오령산'), text.replace(effect, effect + ' 오리 원기탕'), text.replace(effect, '이 한약은 소화를 돕습니다.')]) {
+  for (const bad of [text + ' 시험가탕', text.replace('요지', effect), text.replace(effect, effect + ' ' + effect),
+    text.replace(effect, effect + ' 오령산'), text.replace(effect, effect + ' 시험 나탕'), text.replace(effect, '이 한약은 가상작용가를 나타냅니다.')]) {
     await assert.rejects(loadService(bad).generate(fields), /처방명이 포함|검수가 완료되지/);
   }
-  for (const prescriptionName of ['오리속편탕가미', '오리원기탕', '']) {
-    await assert.rejects(loadService(text).generate({ ...fields, prescriptionName, input: '오리속편탕 설명' }), /처방명이 포함/);
+  for (const prescriptionName of ['시험가탕가미', '시험나탕', '']) {
+    await assert.rejects(loadService(text).generate({ ...fields, prescriptionName, input: '시험가탕 설명' }), /처방명이 포함|검수가 완료되지/);
+  }
+});
+
+test('client allows the second label alone or with the first label only in the patient effect', async () => {
+  const second = '시험나탕은 가상작용나를 나타냅니다.';
+  const first = '시험가탕은 가상작용가를 나타냅니다.';
+  for (const [prescriptionName, effect] of [
+    ['시험 나탕', second],
+    ['시험나탕 + 시험가탕', second + ' ' + first],
+    ['시험가탕 + 오령산 + 시험나탕', first + ' ' + second],
+  ]) {
+    const fields = { ...params, patientName: '가상', symptoms: '시험항목나', prescriptionName,
+      selectedSituations: ['원장', '한약 복용/경과'], input: '' };
+    const text = '###1###\n요지\n\n###2###\n안녕하세요.\n\n' + effect + '\n\n###3###\n안내';
+    assert.equal(await loadService(text).generate(fields), text);
+    const fixed = { ...fields, selectedSituations: [followup.HERBAL_FOLLOWUP_SITUATION] };
+    const verified = { reviewed: true, reviewVersion: format.MESSAGE_REVIEW_VERSION, symptoms: fixed.symptoms,
+      effectParagraph: effect, text: followup.buildHerbalFollowup(fixed, effect) };
+    assert.equal(await loadService(verified).generate(fixed), verified.text);
+    for (const bad of [text + ' 시험나탕', text.replace('요지', second), text.replace(second, second + ' ' + second),
+      text.replace(second, '이번 한약은 가상작용나를 나타냅니다.'), text + ' 오령산']) {
+      await assert.rejects(loadService(bad).generate(fields), /처방명이 포함|검수가 완료되지/);
+    }
+    await assert.rejects(loadService(text).generate({ ...fields, selectedSituations: ['리뷰 답변'], input: '후기' }), /처방명이 포함/);
   }
 });

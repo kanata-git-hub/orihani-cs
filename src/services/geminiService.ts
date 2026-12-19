@@ -1,4 +1,5 @@
 import { authFetch } from '../authFetch';
+import { setClinicNames } from '../clinicPrescriptions';
 import { buildSystemInstruction } from '../constants';
 import type { AnalyzeParams } from '../types';
 import { MESSAGE_REVIEW_VERSION, INVALID_PATIENT_MESSAGE, normalizePatientMessage, parseAnalysisResult } from '../patientMessageText';
@@ -6,13 +7,30 @@ import { canStartHerbalCheckIn, normalizeHerbalFollowupSituations, isStaffHerbal
 import { buildPrivatePatientPrompt } from '../patientPrompt';
 import { fixedSymptomTerms, retainsAllFixedSymptoms, inspectPatientSymptomInput, resolvePatientSymptoms, symptomInputError } from '../patientSymptoms';
 import { getEnteredPrescriptionNames, getEffectPrescriptionNames, getReferencedPrescriptions, findDisclosedPrescription,
-  namesSokpyeon, hasSingleSubject, NAMED_SUBJECT, EFFECT_SUBJECT } from '../prescriptionFields';
+  namedEffects, hasSingleSubject } from '../prescriptionFields';
 import { isPublicReview, publicReviewContext, publicReviewPrompt, REVIEW_FOLLOWUP_CONFLICT } from '../publicReview';
 
 export const PRESCRIPTION_OUTPUT_ERROR = '처방명이 포함된 문안이라 표시할 수 없습니다. 다시 생성해 주세요.';
 
 export const REVIEW_UNAVAILABLE = '검수가 완료되지 않았습니다. 입력을 유지했으니 다시 생성해 주세요.';
 export class PatientInputError extends Error {}
+
+export function connectClinicNames(onReady: (names: string[]) => void) {
+  const controller = new AbortController();
+  authFetch('/api/generate-analysis/product-names', { signal: controller.signal, cache: 'no-store' })
+    .then(async response => {
+      if (!response.ok) return;
+      const names = await response.json();
+      if (!controller.signal.aborted) {
+        setClinicNames(names);
+        onReady(names.active);
+      }
+    }).catch(() => { /* Other message types remain available during a transient failure. */ });
+  return () => {
+    controller.abort();
+    setClinicNames({ active: [], blocked: [] });
+  };
+}
 
 export const analyzePatientMessage = async (form: AnalyzeParams) => {
   const publicReply = isPublicReview(form.selectedSituations);
@@ -80,13 +98,19 @@ export const analyzePatientMessage = async (form: AnalyzeParams) => {
   }
   const privateNames = staffProgress ? [...prescriptionNames, ...field.prescriptions, ...getEnteredPrescriptionNames(form.prescriptionName)] : prescriptionNames;
   let checkedText = normalizePatientMessage(data.text);
-  if (namesSokpyeon(prescriptionName)) {
+  const effects = namedEffects(prescriptionName);
+  if (effects.length) {
     const { responseDraft } = parseAnalysisResult(checkedText);
-    if (!hasSingleSubject(responseDraft, NAMED_SUBJECT) ||
-        (fixed && !hasSingleSubject(data.effectParagraph, NAMED_SUBJECT))) throw new Error(REVIEW_UNAVAILABLE);
-    // Undo only the server-rendered subject inside the patient section.
+    // Undo only the server-rendered subjects inside the patient section.
     const start = checkedText.indexOf('###2###');
-    checkedText = checkedText.slice(0, start) + checkedText.slice(start).replace(NAMED_SUBJECT, EFFECT_SUBJECT);
+    const end = checkedText.indexOf('###3###');
+    let patient = checkedText.slice(start, end);
+    for (const { subject, label } of effects) {
+      if (!hasSingleSubject(responseDraft, label) ||
+          (fixed && !hasSingleSubject(data.effectParagraph, label))) throw new Error(REVIEW_UNAVAILABLE);
+      patient = patient.replace(label, subject);
+    }
+    checkedText = checkedText.slice(0, start) + patient + checkedText.slice(end);
   }
   if (findDisclosedPrescription(checkedText, privateNames)) {
     throw new Error(PRESCRIPTION_OUTPUT_ERROR);
